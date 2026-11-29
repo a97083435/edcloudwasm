@@ -9,7 +9,7 @@ const ssAeadPassword = ''; // 可在环境变量配置，变量名称为SSPASS
 // ---------------------------------------------------------------------------------
 /** 缓冲区最大大小。*/
 /**- **警告**: 大小为maxChunkLen的整数倍使用率最高，不然会有空间浪费。*/
-const bufferSize = 512 * 1024;         // 256KB
+const bufferSize = 512 * 1024;         // 512KB
 /** 下行发送缓冲水位，超过后暂停从TCP读取。*/
 const wsHighWaterMark = 2 * 1024 * 1024; // 2MB
 /** 从TCP读取的数据块最大大小，改小会成倍增加传输相同流量的cpu开销，同时会因为写满而增加数据进入缓冲区限速的概率*/
@@ -1418,7 +1418,7 @@ const establishTcpConnection = async (parsedRequest, request) => {
 const manualPipe = async (readable, writable, close) => {
     const safeBufferSize = bufferSize - maxChunkLen, checkInterval = wsHighWaterMark >> 1;
     let bufferView = new Uint8Array(bufferSize), spareBuffer = new ArrayBuffer(maxChunkLen);
-    let offset = 0, transferred = checkInterval, timerId = null, isReading = false, needsFlush = false, protectFlush = false, done, value;
+    let offset = 0, transferred = checkInterval, timerId = null, isReading = false, needsFlush = false, protectFlush = false, waitMs = 4, done, value;
     const flushBuffer = () => {
         if (isReading) return needsFlush = true;
         if (offset > 0) (writable.send(bufferView.subarray(0, offset)), transferred += offset, offset = 0);
@@ -1427,12 +1427,13 @@ const manualPipe = async (readable, writable, close) => {
     const reader = readable.getReader({mode: 'byob'});
     try {
         while (true) {
-            if (transferred >= checkInterval) {
-                transferred = 0;
-                while (writable.bufferedAmount > wsHighWaterMark) {
+            if (transferred >= checkInterval && (transferred = 0, writable.bufferedAmount > wsHighWaterMark)) {
+                while (writable.bufferedAmount > checkInterval) {
                     if (writable.readyState !== undefined && writable.readyState !== 1) throw new Error("socket closed");
-                    await scheduler.wait(4);
+                    await scheduler.wait((waitMs * (0.8 + Math.random() * 0.4)) | 0);
+                    if (waitMs < 256) waitMs <<= 1;
                 }
+                waitMs = 4;
             }
             if (offset > 0 && protectFlush) {
                 ({done, value} = await reader.read(new Uint8Array(spareBuffer, 0, maxChunkLen)));

@@ -1999,7 +1999,7 @@ const establishTcpConnection = async (parsedRequest, request) => {
 const manualPipe = async (readable, writable, close) => {
     const safeBufferSize = bufferSize - maxChunkLen, checkInterval = wsHighWaterMark >> 1;
     let bufferView = new Uint8Array(bufferSize), spareBuffer = new ArrayBuffer(maxChunkLen);
-    let offset = 0, transferred = checkInterval, timerId = null, isReading = false, needsFlush = false, protectFlush = false, done, value;
+    let offset = 0, transferred = checkInterval, timerId = null, isReading = false, needsFlush = false, protectFlush = false, waitMs = 4, done, value;
     const flushBuffer = () => {
         if (isReading) return needsFlush = true;
         if (offset > 0) (writable.send(bufferView.subarray(0, offset)), transferred += offset, offset = 0);
@@ -2008,12 +2008,13 @@ const manualPipe = async (readable, writable, close) => {
     const reader = readable.getReader({mode: 'byob'});
     try {
         while (true) {
-            if (transferred >= checkInterval) {
-                transferred = 0;
-                while (writable.bufferedAmount > wsHighWaterMark) {
+            if (transferred >= checkInterval && (transferred = 0, writable.bufferedAmount > wsHighWaterMark)) {
+                while (writable.bufferedAmount > checkInterval) {
                     if (writable.readyState !== undefined && writable.readyState !== 1) throw new Error("socket closed");
-                    await scheduler.wait(4);
+                    await scheduler.wait((waitMs * (0.8 + Math.random() * 0.4)) | 0);
+                    if (waitMs < 256) waitMs <<= 1;
                 }
+                waitMs = 4;
             }
             if (offset > 0 && protectFlush) {
                 ({done, value} = await reader.read(new Uint8Array(spareBuffer, 0, maxChunkLen)));
